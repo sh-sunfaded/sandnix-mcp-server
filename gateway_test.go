@@ -156,6 +156,48 @@ func TestGatewayForwardsToBroker(t *testing.T) {
 	}
 }
 
+// The checks that Mistral documents for custom connectors, as curl sends them:
+// https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors
+func TestGatewayPassesVibeWorkChecks(t *testing.T) {
+	url, client, _, _, _ := startGateway(t, Policy{AllowedTools: []string{"ping"}})
+	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{}}}`
+	for _, tt := range []struct {
+		name, method, token, accept, body string
+		status                            int
+		want                              string
+	}{
+		{"handshake", "POST", gatewayToken, "*/*", initialize, 200, `"result"`},
+		{"handshake without Accept", "POST", gatewayToken, "", initialize, 200, `"result"`},
+		{"handshake for JSON only", "POST", gatewayToken, "application/json", initialize, 200, `"result"`},
+		{"valid key", "GET", gatewayToken, "*/*", "", 200, ""},
+		{"wrong key", "GET", strings.Repeat("x", 40), "*/*", "", 401, ""},
+		{"no key", "HEAD", "", "*/*", "", 401, ""},
+		{"no event stream", "GET", gatewayToken, "text/event-stream", "", 405, ""},
+	} {
+		req, _ := http.NewRequest(tt.method, url, strings.NewReader(tt.body))
+		req.Header.Set("Content-Type", "application/json")
+		if tt.token != "" {
+			req.Header.Set("Authorization", "Bearer "+tt.token)
+		}
+		if tt.accept != "" {
+			req.Header.Set("Accept", tt.accept)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != tt.status || !strings.Contains(string(body), tt.want) {
+			t.Errorf("%s: status %d, body %q; want %d with %q", tt.name, res.StatusCode, body, tt.status, tt.want)
+		}
+		// Without a key, it would announce OAuth, which this gateway does not offer.
+		if tt.token == "" && res.Header.Get("WWW-Authenticate") != "" {
+			t.Errorf("%s: sent WWW-Authenticate", tt.name)
+		}
+	}
+}
+
 func TestGatewayRejects(t *testing.T) {
 	url, client, oracle, audit, stop := startGateway(t, Policy{AllowedTools: []string{"oci_stop_instance"}, AllowedCompartments: []string{"nichika"}})
 	const stopCall = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"oci_stop_instance","arguments":{"compartment":"nichika","name":"x"}}}`
