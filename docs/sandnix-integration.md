@@ -17,6 +17,6 @@ sandnix側の接続契約の正本は [sandnix/docs/mcp-integration.md](https://
 現在の実装は`ping`、ワークロードでのコマンド実行、デフォルト拒否のallowlist、HTTPSゲートウェイ、stderrへの監査ログ、Oracle Cloudのモックアダプタである。Goは`go 1.25.0`、公式MCP Go SDKは`v1.9.1`で固定する。実際のOracle Cloudアクセスは今後の実装対象である。
 
 - sandnixが固定しているコミット: `7053c50b90edfdba332f395fd8e241e91018802c3ad69f70b5b6818228564eeb`
-- Vibe Workからの到達経路には、Tailscale Funnelでの公開を採用した。sandnixの公開コマンドを実行するまで、ゲートウェイは`127.0.0.1`だけで待ち受け、Vibe Workからは接続できない。
+- sandnixのゲートウェイは`127.0.0.1`だけで待ち受けるため、クラウド上のVibe Workからは現状接続できない。到達経路は[sandnixの未決事項](https://github.com/sh-sunfaded/sandnix/blob/main/docs/open-issues.md)で、外部公開は採用していない。
 
 MCPサーバの実装を追加または変更した場合は、そのコミットをsandnix側の固定コミットとして同時に更新する。ドキュメントだけの変更はビルド固定コミットを変更しない。
