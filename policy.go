@@ -16,8 +16,6 @@ type Policy struct {
 	AllowedTools []string `json:"allowedTools"`
 	// AllowedCompartments lists the Oracle Cloud compartments that may be used.
 	AllowedCompartments []string `json:"allowedCompartments"`
-	// ApprovalTimeoutSeconds is how long a destructive call waits for a human.
-	ApprovalTimeoutSeconds int `json:"approvalTimeoutSeconds"`
 }
 
 // LoadPolicy reads a policy file. An empty path yields the deny-all policy.
@@ -39,15 +37,11 @@ func LoadPolicy(path string) (Policy, error) {
 	if p.Version != 1 {
 		return Policy{}, fmt.Errorf("unsupported policy version %d", p.Version)
 	}
-	if p.ApprovalTimeoutSeconds < 0 {
-		return Policy{}, errors.New("approvalTimeoutSeconds must not be negative")
-	}
 	return p, nil
 }
 
-// Authorize returns an error unless the tool is allowlisted. Destructive tools
-// also need human approval, which the policy cannot waive: see
-// [addDestructiveTool].
+// Authorize returns an error unless the tool is allowlisted. Human approval of
+// destructive tools happens in the connector's client, not here.
 func (p Policy) Authorize(tool string) error {
 	if !slices.Contains(p.AllowedTools, tool) {
 		return errors.New("tool is not in the allowlist")
