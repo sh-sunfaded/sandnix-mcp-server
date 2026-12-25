@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -30,6 +31,8 @@ type StopInstanceInput struct {
 	Name        string `json:"name" jsonschema:"instance name"`
 }
 
+func (in StopInstanceInput) compartment() string { return in.Compartment }
+
 type StopInstanceOutput struct {
 	Stopped string `json:"stopped"`
 }
@@ -50,14 +53,35 @@ func (b *Broker) listInstances(ctx context.Context, _ *mcp.CallToolRequest, in L
 	return nil, ListInstancesOutput{Instances: instances}, err
 }
 
+// stopInstance must be registered with [addDestructiveTool].
 func (b *Broker) stopInstance(ctx context.Context, _ *mcp.CallToolRequest, in StopInstanceInput) (*mcp.CallToolResult, StopInstanceOutput, error) {
-	if err := b.checkOracle(in.Compartment); err != nil {
-		return nil, StopInstanceOutput{}, err
-	}
 	if err := b.Oracle.StopInstance(ctx, in.Compartment, in.Name); err != nil {
 		return nil, StopInstanceOutput{}, err
 	}
 	return nil, StopInstanceOutput{Stopped: in.Name}, nil
+}
+
+// addDestructiveTool registers a tool that runs only after a human approved
+// the parsed arguments, which are exactly the ones the handler receives.
+func addDestructiveTool[In interface{ compartment() string }, Out any](b *Broker, server *mcp.Server, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
+	mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+		var zero Out
+		// Do not ask a human about a call that cannot succeed.
+		if err := b.checkOracle(in.compartment()); err != nil {
+			return nil, zero, err
+		}
+		if err := b.Approver.Approve(ctx, tool.Name, in); err != nil {
+			return nil, zero, fmt.Errorf("not approved: %w", err)
+		}
+		// The token may have expired, or the caller left, during the wait.
+		if err := b.checkOracle(in.compartment()); err != nil {
+			return nil, zero, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, zero, err
+		}
+		return handler(ctx, req, in)
+	})
 }
 
 // enforce checks every tool call before any handler, registered or not, sees it.
@@ -70,7 +94,7 @@ func (b *Broker) enforce(next mcp.MethodHandler) mcp.MethodHandler {
 		if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && params != nil {
 			tool = params.Name
 		}
-		if err := b.Policy.Authorize(tool, b.Approver); err != nil {
+		if err := b.Policy.Authorize(tool); err != nil {
 			b.Audit.Info("tool_call", "tool", tool, "decision", "deny", "reason", err.Error())
 			return &mcp.CallToolResult{
 				IsError: true,
@@ -92,7 +116,7 @@ func (b *Broker) enforce(next mcp.MethodHandler) mcp.MethodHandler {
 // NewServer registers the tools behind the policy check.
 func (b *Broker) NewServer() *mcp.Server {
 	server := mcp.NewServer(
-		&mcp.Implementation{Name: "sandnix-mcp-server", Version: "v0.2.0"},
+		&mcp.Implementation{Name: "sandnix-mcp-server", Version: "v0.3.0"},
 		nil,
 	)
 	mcp.AddTool(server, &mcp.Tool{
@@ -103,9 +127,9 @@ func (b *Broker) NewServer() *mcp.Server {
 		Name:        "oci_list_instances",
 		Description: "List instances in a nichika compartment (mock data).",
 	}, b.listInstances)
-	mcp.AddTool(server, &mcp.Tool{
+	addDestructiveTool(b, server, &mcp.Tool{
 		Name:        "oci_stop_instance",
-		Description: "Stop an instance in a nichika compartment (mock). Requires human approval.",
+		Description: "Stop an instance in a nichika compartment (mock). Waits for human approval.",
 	}, b.stopInstance)
 	server.AddReceivingMiddleware(b.enforce)
 	return server

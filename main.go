@@ -5,6 +5,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -32,13 +33,23 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	// stdout carries MCP messages, so the audit log goes to stderr.
+	audit := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	var approver Approver = denyApprover{}
+	if dir := os.Getenv("SANDNIX_APPROVAL_DIR"); dir != "" {
+		approver = &fileApprover{
+			Dir:     dir,
+			Timeout: time.Duration(policy.ApprovalTimeoutSeconds) * time.Second,
+			Poll:    500 * time.Millisecond,
+			Audit:   audit,
+		}
+	}
 	broker := &Broker{
 		Policy:   policy,
-		Approver: denyApprover{},
+		Approver: approver,
 		Token:    token,
 		Oracle:   mockOracle{},
-		// stdout carries MCP messages, so the audit log goes to stderr.
-		Audit: slog.New(slog.NewJSONHandler(os.Stderr, nil)),
+		Audit:    audit,
 	}
 
 	if err := broker.NewServer().Run(context.Background(), &mcp.StdioTransport{}); err != nil {
