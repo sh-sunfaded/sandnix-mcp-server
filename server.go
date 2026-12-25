@@ -112,7 +112,7 @@ func (b *Broker) enforce(next mcp.MethodHandler) mcp.MethodHandler {
 	}
 }
 
-const version = "v0.5.0"
+const version = "v0.5.1"
 
 // The connector groups tools by these hints. They are only hints: approval is
 // the client's setting, and this server cannot tell whether it was asked for.

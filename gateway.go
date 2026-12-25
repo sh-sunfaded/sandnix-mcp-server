@@ -94,6 +94,23 @@ func (g *Gateway) forward(next mcp.MethodHandler) mcp.MethodHandler {
 	}
 }
 
+// lenient answers what the checks that Mistral documents for connectors send,
+// and the SDK refuses: requests without the full Accept header, and a plain GET
+// that only tests the token. Clients that ask for an event stream get the
+// SDK's answer.
+func lenient(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.Method == http.MethodPost:
+			req.Header.Set("Accept", "application/json, text/event-stream")
+		case req.Method == http.MethodGet && !strings.Contains(req.Header.Get("Accept"), "text/event-stream"):
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		next.ServeHTTP(w, req)
+	})
+}
+
 // Handler serves /mcp. Every request needs the bearer token.
 func (g *Gateway) Handler() http.Handler {
 	server := mcp.NewServer(
@@ -116,7 +133,7 @@ func (g *Gateway) Handler() http.Handler {
 		AllowMissingExpiration: true,
 	})
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", requireToken(http.NewCrossOriginProtection().Handler(streamable)))
+	mux.Handle("/mcp", requireToken(http.NewCrossOriginProtection().Handler(lenient(streamable))))
 	return mux
 }
 
