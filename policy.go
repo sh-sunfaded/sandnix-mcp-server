@@ -16,6 +16,8 @@ type Policy struct {
 	AllowedTools []string `json:"allowedTools"`
 	// AllowedCompartments lists the Oracle Cloud compartments that may be used.
 	AllowedCompartments []string `json:"allowedCompartments"`
+	// ApprovalTimeoutSeconds is how long a destructive call waits for a human.
+	ApprovalTimeoutSeconds int `json:"approvalTimeoutSeconds"`
 }
 
 // LoadPolicy reads a policy file. An empty path yields the deny-all policy.
@@ -37,36 +39,18 @@ func LoadPolicy(path string) (Policy, error) {
 	if p.Version != 1 {
 		return Policy{}, fmt.Errorf("unsupported policy version %d", p.Version)
 	}
+	if p.ApprovalTimeoutSeconds < 0 {
+		return Policy{}, errors.New("approvalTimeoutSeconds must not be negative")
+	}
 	return p, nil
 }
 
-// destructiveTools always need human approval. This is fixed in code: the
-// policy file can deny these tools, but cannot waive the approval.
-var destructiveTools = map[string]bool{
-	"oci_stop_instance": true,
-}
-
-// Approver asks a human to approve a destructive call. The decision must come
-// from outside the MCP connection; the calling agent cannot supply it.
-type Approver interface {
-	Approve(tool string) error
-}
-
-// denyApprover is used until a human approval channel exists.
-type denyApprover struct{}
-
-func (denyApprover) Approve(string) error {
-	return errors.New("human approval is required and no approval channel is configured")
-}
-
-// Authorize returns an error unless the policy, and for destructive tools a
-// human, permits the call.
-func (p Policy) Authorize(tool string, approver Approver) error {
+// Authorize returns an error unless the tool is allowlisted. Destructive tools
+// also need human approval, which the policy cannot waive: see
+// [addDestructiveTool].
+func (p Policy) Authorize(tool string) error {
 	if !slices.Contains(p.AllowedTools, tool) {
 		return errors.New("tool is not in the allowlist")
-	}
-	if destructiveTools[tool] {
-		return approver.Approve(tool)
 	}
 	return nil
 }

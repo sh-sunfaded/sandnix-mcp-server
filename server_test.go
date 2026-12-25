@@ -29,7 +29,7 @@ func (s *spyOracle) StopInstance(context.Context, string, string) error {
 
 type allowApprover struct{}
 
-func (allowApprover) Approve(string) error { return nil }
+func (allowApprover) Approve(context.Context, string, any) error { return nil }
 
 func validToken() *Token {
 	return &Token{Value: canary, Scope: tokenScope, ExpiresAt: time.Now().Add(time.Hour)}
@@ -69,6 +69,9 @@ func TestToolCalls(t *testing.T) {
 		{name: "expired token", policy: policy, token: expired, tool: "oci_list_instances", args: list("nichika"), wantErr: "expired"},
 		{name: "wrong scope", policy: policy, token: wrongScope, tool: "oci_list_instances", args: list("nichika"), wantErr: "wrong scope"},
 		{name: "destructive without approval", policy: policy, token: validToken(), tool: "oci_stop_instance", args: stop, wantErr: "human approval is required"},
+		{name: "destructive in operations compartment", policy: policy, approver: allowApprover{}, token: validToken(), tool: "oci_stop_instance", args: map[string]any{"compartment": "operations", "name": "x"}, wantErr: "compartment is not in the allowlist"},
+		{name: "destructive without token", policy: policy, approver: allowApprover{}, tool: "oci_stop_instance", args: stop, wantErr: "no Oracle Cloud token"},
+		{name: "destructive but not allowed", policy: Policy{AllowedTools: []string{"ping"}}, approver: allowApprover{}, token: validToken(), tool: "oci_stop_instance", args: stop, wantErr: "not in the allowlist"},
 		{name: "destructive with approval", policy: policy, approver: allowApprover{}, token: validToken(), tool: "oci_stop_instance", args: stop, stopped: true},
 	}
 	for _, tt := range tests {
@@ -121,12 +124,13 @@ func TestToolCalls(t *testing.T) {
 }
 
 func TestLoadPolicy(t *testing.T) {
-	if p, err := LoadPolicy(""); err != nil || p.Authorize("ping", denyApprover{}) == nil {
+	if p, err := LoadPolicy(""); err != nil || p.Authorize("ping") == nil {
 		t.Errorf("missing policy must deny: %v", err)
 	}
 	for name, content := range map[string]string{
 		"typo":        `{"version":1,"allowedTool":["ping"]}`,
 		"bad version": `{"version":2}`,
+		"negative":    `{"version":1,"approvalTimeoutSeconds":-1}`,
 		"not json":    `x`,
 	} {
 		path := filepath.Join(t.TempDir(), "policy.json")
