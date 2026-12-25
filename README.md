@@ -1,13 +1,13 @@
 # sandnix-mcp-server
 
-sandnix用の専用MCPサーバです。Goで実装し、Vibe WorkのカスタムMCPコネクタから使います。現在は `ping`、ワークロードでのコマンド実行、Oracle Cloudのモックを収録したプロトタイプです。
+sandnix用の専用MCPサーバです。Goで実装し、Vibe WorkのカスタムMCPコネクタから使います。ゲートウェイの公開方法は[sandnixの接続契約](https://github.com/sh-sunfaded/sandnix/blob/main/docs/mcp-integration.md)にあります。公開するまで、Vibe Workからは接続できません。現在は `ping`、ワークロードでのコマンド実行、Oracle Cloudのモックを収録したプロトタイプです。
 
 ## sandnixとの関係
 
 設計契約は次のとおりです。
 
 - [sh-sunfaded/sandnix](https://github.com/sh-sunfaded/sandnix)はLinux OS、コンテナイメージ、隔離、リソース制限、MCPサーバのビルドと起動設定を担当します。
-- 本リポジトリはMCPサーバ本体を担当します。sandnixは固定コミットのソースからGoでビルドし、イメージに組み込みます。
+- 本リポジトリはMCPサーバ本体を担当します。sandnixは固定コミットのソースからGoでビルドし、イメージに組み込みます。現在の固定コミットは`7053c50b90edfdba332f395fd8e241e91018802c3ad69f70b5b6818228564eeb`です。
 - MCPサーバはワークロードコンテナの外で起動します。ワークロードからは接続できません。
 - にちか用のOracle Cloudリソースだけにアクセスし、通常運用側への経路は与えません。
 - 認証情報はイメージやにちかのコンテナ、ログに含めず、短命・スコープ限定トークンをbrokerの起動時だけに注入します。
@@ -64,7 +64,7 @@ gateway（すべて必須。欠けていれば起動しません）:
 
 ## 承認
 
-破壊的操作の承認は、Vibe Workの関数ごとの許可で行います。**`oci_stop_instance`は手動承認のままにし、Always allowにしないでください。** このサーバは、呼び出しが承認されたものかどうかを判別できません。接続用トークンを持つ呼び出し側がallowlistにあるツールを呼べば、実行します。
+破壊的操作の承認は、Vibe Workの関数ごとの許可で行います。サーバ内部のファイル承認は廃止しました。sandnixは`oci_stop_instance`を既定で拒否します。**`oci_stop_instance`は手動承認のままにし、Always allowにしないでください。** このサーバは、呼び出しが承認されたものかどうかを判別できません。接続用トークンを持つ呼び出し側がallowlistにあるツールを呼べば、実行します。
 
 ## 接続契約
 
