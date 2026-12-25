@@ -1,6 +1,6 @@
 # sandnix-mcp-server
 
-sandnix用の専用MCPサーバです。Goで実装し、stdioで接続します。現在は `ping`、allowlist、Oracle Cloudのモックだけを収録したプロトタイプです。
+sandnix用の専用MCPサーバです。Goで実装し、Vibe WorkのカスタムMCPコネクタから使います。現在は `ping`、allowlist、Oracle Cloudのモックだけを収録したプロトタイプです。
 
 ## sandnixとの関係
 
@@ -8,45 +8,61 @@ sandnix用の専用MCPサーバです。Goで実装し、stdioで接続します
 
 - [sh-sunfaded/sandnix](https://github.com/sh-sunfaded/sandnix)はLinux OS、コンテナイメージ、隔離、リソース制限、MCPサーバのビルドと起動設定を担当します。
 - 本リポジトリはMCPサーバ本体を担当します。sandnixは固定コミットのソースからGoでビルドし、イメージに組み込みます。
-- MCPサーバはにちかのワークロードコンテナの外で起動し、sandnixのsupervisorがstdioを仲介します。
+- MCPサーバはワークロードコンテナの外で起動します。ワークロードからは接続できません。
 - にちか用のOracle Cloudリソースだけにアクセスし、通常運用側への経路は与えません。
-- 認証情報はイメージやにちかのコンテナ、ログに含めず、短命・スコープ限定トークンをMCPサーバの起動時だけに注入します。
+- 認証情報はイメージやにちかのコンテナ、ログに含めず、短命・スコープ限定トークンをbrokerの起動時だけに注入します。
+
+## 構成
+
+一つのバイナリに二つの役割があります。別々のコンテナで動かし、標準入出力どうしをつなぎます。
+
+```text
+Vibe Work ──HTTPS──> gateway ──stdio──> broker ──> Oracle Cloud（モック）
+```
+
+| 起動方法 | 役割 | 持つ秘密 |
+| --- | --- | --- |
+| `sandnix-mcp-server` | broker。ツールを実装し、allowlist、トークン検査、監査ログを担当する | Oracle Cloudの短命トークン |
+| `sandnix-mcp-server gateway` | HTTPSゲートウェイ。TLSとBearerトークンを検査し、ツールの呼び出しをそのままbrokerへ渡す | TLSの鍵、接続用トークン |
 
 ## 現在の実装
 
-- 公式Go SDKを使ったstdio MCPサーバ
-- `ping`ツール
 - Go 1.25.0、公式MCP Go SDK v1.9.1
-- デフォルト拒否のallowlist（ツール名とコンパートメント）
-- 破壊的操作（`oci_stop_instance`）の承認ゲート。人間が承認するまで待ち、拒否、期限切れ、切断の場合は実行しません。
-- stderrへのJSON監査ログ（トークンは記録しません。引数は承認が必要な操作だけ記録します）
+- Streamable HTTPのゲートウェイ（パスは`/mcp`、ステートレス）。TLSとBearerトークンは必須で、無効にする設定はありません。
+- デフォルト拒否のallowlist（ツール名とコンパートメント）。許可していないツールは一覧にも表示しません。
+- ツールの種別の通知。`ping`と`oci_list_instances`は読み取り専用、`oci_stop_instance`は破壊的操作です。
+- stderrへのJSON監査ログ（トークンは記録しません。引数は破壊的操作だけ記録します）
 - Oracle Cloudのモックアダプタ（`oci_list_instances`、`oci_stop_instance`）。実際のOracle Cloudには接続しません。
 
 ## 設定
+
+broker:
 
 | 環境変数 | 内容 | 未設定時 |
 | --- | --- | --- |
 | `SANDNIX_POLICY_FILE` | 許可ポリシーのJSONファイル | `ping`を含む全ツールを拒否 |
 | `SANDNIX_TOKEN_FILE` | 短命トークンのJSONファイル | Oracle Cloud系ツールを拒否 |
-| `SANDNIX_APPROVAL_DIR` | 承認の依頼と判断を受け渡すディレクトリ | 破壊的操作をすべて拒否 |
 
 ```json
-{"version": 1, "allowedTools": ["ping"], "allowedCompartments": [], "approvalTimeoutSeconds": 300}
+{"version": 1, "allowedTools": ["ping"], "allowedCompartments": []}
 ```
 
 ```json
 {"token": "...", "scope": "nichika", "expiresAt": "2026-01-01T00:00:00Z"}
 ```
 
+gateway（すべて必須。欠けていれば起動しません）:
+
+| 環境変数 | 内容 |
+| --- | --- |
+| `SANDNIX_GATEWAY_SOCKET` | 待ち受けるUnixソケットのパス |
+| `SANDNIX_GATEWAY_TOKEN_FILE` | 接続用Bearerトークンのファイル。32文字以上 |
+| `SANDNIX_TLS_CERT_FILE` | TLS証明書（PEM、中間証明書を含む） |
+| `SANDNIX_TLS_KEY_FILE` | TLSの秘密鍵（PEM） |
+
 ## 承認
 
-破壊的操作が呼ばれると、`requests/<id>.json`に依頼を書き、`decisions/<id>.json`に判断が置かれるのを待ちます。依頼には、実際に実行する引数が入ります。
-
-```json
-{"requestSha256": "依頼ファイルのSHA-256", "decision": "approve", "by": "承認者"}
-```
-
-`decision`が`approve`で、ハッシュが依頼と一致した場合だけ、1回実行します。判断を書けるのは人間だけになるように、呼び出し側が`decisions`をエージェントから隔離してください。sandnixでは`sandnix-approve`がこの役割を担います。
+破壊的操作の承認は、Vibe Workの関数ごとの許可で行います。**`oci_stop_instance`は手動承認のままにし、Always allowにしないでください。** このサーバは、呼び出しが承認されたものかどうかを判別できません。接続用トークンを持つ呼び出し側がallowlistにあるツールを呼べば、実行します。
 
 ## 接続契約
 
@@ -57,5 +73,5 @@ sandnix用の専用MCPサーバです。Goで実装し、stdioで接続します
 ```sh
 go mod tidy
 go test ./...
-go run .
+go vet ./...
 ```
