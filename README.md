@@ -1,6 +1,6 @@
 # sandnix-mcp-server
 
-sandnix用の専用MCPサーバです。Goで実装し、Vibe WorkのカスタムMCPコネクタから使います。ゲートウェイの公開方法は[sandnixの接続契約](https://github.com/sh-sunfaded/sandnix/blob/main/docs/mcp-integration.md)にあります。公開するまで、Vibe Workからは接続できません。現在は `ping`、ワークロードでのコマンド実行、Oracle Cloudのモックを収録したプロトタイプです。
+sandnix用の専用MCPサーバです。Goで実装し、Vibe WorkのカスタムMCPコネクタから使うことを目指しています。ただしsandnixのゲートウェイは`127.0.0.1`だけで待ち受けるため、クラウド上のVibe Workからは現状接続できません。到達経路は[sandnixの未決事項](https://github.com/sh-sunfaded/sandnix/blob/main/docs/open-issues.md)です。現在は `ping`、ワークロードでのコマンド実行、Oracle Cloudのモックを収録したプロトタイプです。
 
 ## sandnixとの関係
 
@@ -17,7 +17,7 @@ sandnix用の専用MCPサーバです。Goで実装し、Vibe Workのカスタ�
 一つのバイナリに二つの役割があります。別々のコンテナで動かし、標準入出力どうしをつなぎます。
 
 ```text
-Vibe Work ──HTTPS──> gateway ──stdio──> broker ──> Oracle Cloud（モック）
+MCPクライアント ──HTTPS──> gateway ──stdio──> broker ──> Oracle Cloud（モック）
 ```
 
 | 起動方法 | 役割 | 持つ秘密 |
