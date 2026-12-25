@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -29,6 +30,23 @@ type Gateway struct {
 	// TokenHash is the SHA-256 digest of the bearer token clients must send.
 	TokenHash [sha256.Size]byte
 	Log       *slog.Logger
+
+	mu          sync.Mutex
+	lastFailure time.Time
+	unlogged    int
+}
+
+// logAuthFailure writes at most one line per second, so that strangers cannot
+// fill the disk through the audit log.
+func (g *Gateway) logAuthFailure() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if time.Since(g.lastFailure) < time.Second {
+		g.unlogged++
+		return
+	}
+	g.Log.Info("auth_failed", "unloggedBefore", g.unlogged)
+	g.lastFailure, g.unlogged = time.Now(), 0
 }
 
 // LoadGatewayToken reads the bearer token and returns its digest. Errors never
@@ -48,7 +66,7 @@ func LoadGatewayToken(path string) ([sha256.Size]byte, error) {
 func (g *Gateway) verifyToken(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
 	hash := sha256.Sum256([]byte(token))
 	if subtle.ConstantTimeCompare(hash[:], g.TokenHash[:]) != 1 {
-		g.Log.Info("auth_failed")
+		g.logAuthFailure()
 		return nil, auth.ErrInvalidToken
 	}
 	return &auth.TokenInfo{UserID: "connector"}, nil
