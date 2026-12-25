@@ -11,9 +11,11 @@ import (
 // Broker holds what the tools need. The zero Policy denies every call.
 type Broker struct {
 	Policy Policy
-	Token  *Token
-	Oracle OracleAdapter
-	Audit  *slog.Logger
+	// Workload is nil if no workload is connected.
+	Workload Workload
+	Token    *Token
+	Oracle   OracleAdapter
+	Audit    *slog.Logger
 }
 
 type ListInstancesInput struct {
@@ -110,7 +112,7 @@ func (b *Broker) enforce(next mcp.MethodHandler) mcp.MethodHandler {
 	}
 }
 
-const version = "v0.4.0"
+const version = "v0.5.0"
 
 // The connector groups tools by these hints. They are only hints: approval is
 // the client's setting, and this server cannot tell whether it was asked for.
@@ -142,6 +144,13 @@ func (b *Broker) NewServer() *mcp.Server {
 		Description: "Stop an instance in a nichika compartment (mock). Destructive: always ask the user first.",
 		Annotations: destructive,
 	}, b.stopInstance)
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "workload_exec",
+		Description: "Run a bash script in the isolated Linux workload container and return its output and exit code. " +
+			"Files in $HOME and /tmp stay until the session ends. There is no network and no root. " +
+			"Commands are stopped at a time limit, so run long work in the background with setsid and redirect its output.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(true), OpenWorldHint: ptr(false)},
+	}, b.workloadExec)
 	server.AddReceivingMiddleware(b.enforce)
 	return server
 }

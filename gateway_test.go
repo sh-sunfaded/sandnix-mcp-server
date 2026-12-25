@@ -207,6 +207,19 @@ func TestGatewayRejects(t *testing.T) {
 	}
 }
 
+func TestAuthFailuresAreThrottled(t *testing.T) {
+	var log bytes.Buffer
+	gateway := &Gateway{Log: slog.New(slog.NewJSONHandler(&log, nil))}
+	for range 100 {
+		gateway.logAuthFailure()
+	}
+	gateway.lastFailure = time.Now().Add(-time.Minute)
+	gateway.logAuthFailure()
+	if lines := strings.Count(log.String(), "\n"); lines != 2 || !strings.Contains(log.String(), `"unloggedBefore":99`) {
+		t.Errorf("logged: %s", log.String())
+	}
+}
+
 func TestGatewayStopsWithBroker(t *testing.T) {
 	server, client := mcp.NewInMemoryTransports()
 	broker, err := (&Broker{Audit: slog.New(slog.DiscardHandler)}).NewServer().Connect(context.Background(), server, nil)

@@ -57,5 +57,8 @@ func runBroker(ctx context.Context, audit *slog.Logger) error {
 		return err
 	}
 	broker := &Broker{Policy: policy, Token: token, Oracle: mockOracle{}, Audit: audit}
+	if socket := os.Getenv("SANDNIX_WORKLOAD_SOCKET"); socket != "" {
+		broker.Workload = socketWorkload{socket}
+	}
 	return broker.NewServer().Run(ctx, &mcp.StdioTransport{})
 }

@@ -1,6 +1,6 @@
 # sandnix-mcp-server
 
-sandnix用の専用MCPサーバです。Goで実装し、Vibe WorkのカスタムMCPコネクタから使います。現在は `ping`、allowlist、Oracle Cloudのモックだけを収録したプロトタイプです。
+sandnix用の専用MCPサーバです。Goで実装し、Vibe WorkのカスタムMCPコネクタから使います。現在は `ping`、ワークロードでのコマンド実行、Oracle Cloudのモックを収録したプロトタイプです。
 
 ## sandnixとの関係
 
@@ -29,9 +29,10 @@ Vibe Work ──HTTPS──> gateway ──stdio──> broker ──> Oracle Cl
 
 - Go 1.25.0、公式MCP Go SDK v1.9.1
 - Streamable HTTPのゲートウェイ（パスは`/mcp`、ステートレス）。TLSとBearerトークンは必須で、無効にする設定はありません。
+- `workload_exec`: 隔離されたワークロードコンテナでbashスクリプトを実行し、出力（最大64KiB）と終了コードを返します。
 - デフォルト拒否のallowlist（ツール名とコンパートメント）。許可していないツールは一覧にも表示しません。
-- ツールの種別の通知。`ping`と`oci_list_instances`は読み取り専用、`oci_stop_instance`は破壊的操作です。
-- stderrへのJSON監査ログ（トークンは記録しません。引数は破壊的操作だけ記録します）
+- ツールの種別の通知。`ping`と`oci_list_instances`は読み取り専用、`oci_stop_instance`と`workload_exec`は破壊的操作です。
+- stderrへのJSON監査ログ（トークンは記録しません。引数は`oci_stop_instance`だけ記録し、`workload_exec`はコマンドのSHA-256と終了コードを記録します）
 - Oracle Cloudのモックアダプタ（`oci_list_instances`、`oci_stop_instance`）。実際のOracle Cloudには接続しません。
 
 ## 設定
@@ -42,6 +43,7 @@ broker:
 | --- | --- | --- |
 | `SANDNIX_POLICY_FILE` | 許可ポリシーのJSONファイル | `ping`を含む全ツールを拒否 |
 | `SANDNIX_TOKEN_FILE` | 短命トークンのJSONファイル | Oracle Cloud系ツールを拒否 |
+| `SANDNIX_WORKLOAD_SOCKET` | コマンド実行を受け付けるsupervisorのUnixソケット | `workload_exec`を拒否 |
 
 ```json
 {"version": 1, "allowedTools": ["ping"], "allowedCompartments": []}
