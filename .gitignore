@@ -1,0 +1,3 @@
+/sandnix-mcp-server
+*.test
+.env
