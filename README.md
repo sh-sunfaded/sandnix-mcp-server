@@ -1,6 +1,6 @@
 # sandnix-mcp-server
 
-sandnix用の専用MCPサーバです。Goで実装し、stdioで接続します。現在は接続確認用の `ping` ツールだけを収録した最小の骨格です。
+sandnix用の専用MCPサーバです。Goで実装し、stdioで接続します。現在は `ping`、allowlist、Oracle Cloudのモックだけを収録したプロトタイプです。
 
 ## sandnixとの関係
 
@@ -17,8 +17,25 @@ sandnix用の専用MCPサーバです。Goで実装し、stdioで接続します
 - 公式Go SDKを使ったstdio MCPサーバ
 - `ping`ツール
 - Go 1.25.0、公式MCP Go SDK v1.9.1
+- デフォルト拒否のallowlist（ツール名とコンパートメント）
+- 破壊的操作（`oci_stop_instance`）の承認ゲート。承認経路は未実装のため、現在は常に拒否します。
+- stderrへのJSON監査ログ（引数とトークンは記録しません）
+- Oracle Cloudのモックアダプタ（`oci_list_instances`、`oci_stop_instance`）。実際のOracle Cloudには接続しません。
 
-allowlist、承認ゲート、監査ログ、Oracle Cloudアクセスは今後の実装対象です。初期コミットのビルドとテストは未実行です。
+## 設定
+
+| 環境変数 | 内容 | 未設定時 |
+| --- | --- | --- |
+| `SANDNIX_POLICY_FILE` | 許可ポリシーのJSONファイル | `ping`を含む全ツールを拒否 |
+| `SANDNIX_TOKEN_FILE` | 短命トークンのJSONファイル | Oracle Cloud系ツールを拒否 |
+
+```json
+{"version": 1, "allowedTools": ["ping"], "allowedCompartments": []}
+```
+
+```json
+{"token": "...", "scope": "nichika", "expiresAt": "2026-01-01T00:00:00Z"}
+```
 
 ## 接続契約
 

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
+	"os"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -22,16 +24,24 @@ func Ping(ctx context.Context, req *mcp.CallToolRequest, input PingInput) (
 }
 
 func main() {
-	server := mcp.NewServer(
-		&mcp.Implementation{Name: "sandnix-mcp-server", Version: "v0.1.0"},
-		nil,
-	)
-	mcp.AddTool(server, &mcp.Tool{
-		Name:        "ping",
-		Description: "Check whether the sandnix MCP server is reachable.",
-	}, Ping)
+	policy, err := LoadPolicy(os.Getenv("SANDNIX_POLICY_FILE"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	token, err := LoadToken(os.Getenv("SANDNIX_TOKEN_FILE"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	broker := &Broker{
+		Policy:   policy,
+		Approver: denyApprover{},
+		Token:    token,
+		Oracle:   mockOracle{},
+		// stdout carries MCP messages, so the audit log goes to stderr.
+		Audit: slog.New(slog.NewJSONHandler(os.Stderr, nil)),
+	}
 
-	if err := server.Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+	if err := broker.NewServer().Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		log.Fatal(err)
 	}
 }
