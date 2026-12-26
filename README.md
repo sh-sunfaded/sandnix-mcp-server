@@ -1,79 +1,65 @@
 # sandnix-mcp-server
 
-sandnix用の専用MCPサーバです。Goで実装し、Vibe WorkのカスタムMCPコネクタから使うことを目指しています。ただしsandnixのゲートウェイは`127.0.0.1`だけで待ち受けるため、クラウド上のVibe Workからは現状接続できません。到達経路は[sandnixの未決事項](https://github.com/sh-sunfaded/sandnix/blob/main/docs/open-issues.md)です。現在は `ping`、ワークロードでのコマンド実行、Oracle Cloudのモックを収録したプロトタイプです。
+隔離環境 [sandnix](https://github.com/sh-sunfaded/sandnix) の中で、AIにコマンドを実行させるためのMCPサーバーです。Goで書いています。通常はsandnixがビルドして起動するので、単体で導入する必要はありません。
 
-## sandnixとの関係
+> **試作です。** Oracle Cloud用のツールは模擬で、実際のクラウドにはつながりません。
 
-設計契約は次のとおりです。
+## ツール
 
-- [sh-sunfaded/sandnix](https://github.com/sh-sunfaded/sandnix)はLinux OS、コンテナイメージ、隔離、リソース制限、MCPサーバのビルドと起動設定を担当します。
-- 本リポジトリはMCPサーバ本体を担当します。sandnixは固定コミットのソースからGoでビルドし、イメージに組み込みます。現在の固定コミットは`7053c50b90edfdba332f395fd8e241e91018802c3ad69f70b5b6818228564eeb`です。
-- MCPサーバはワークロードコンテナの外で起動します。ワークロードからは接続できません。
-- にちか用のOracle Cloudリソースだけにアクセスし、通常運用側への経路は与えません。
-- 認証情報はイメージやにちかのコンテナ、ログに含めず、短命・スコープ限定トークンをbrokerの起動時だけに注入します。
+| ツール | 内容 |
+| --- | --- |
+| `ping` | 接続の確認 |
+| `workload_exec` | 隔離コンテナの中でbashスクリプトを実行し、出力(最大64KiB)と終了コードを返す |
+| `oci_list_instances` | Oracle Cloudのインスタンス一覧(模擬) |
+| `oci_stop_instance` | Oracle Cloudのインスタンス停止(模擬) |
 
-## 構成
+許可リストに書いていないツールは使えず、一覧にも出ません。設定がなければ `ping` も含めてすべて拒否します。
 
-一つのバイナリに二つの役割があります。別々のコンテナで動かし、標準入出力どうしをつなぎます。
+## 仕組み
 
 ```text
-MCPクライアント ──HTTPS──> gateway ──stdio──> broker ──> Oracle Cloud（モック）
+MCPクライアント ──HTTPS──> gateway ──標準入出力──> broker ──> 隔離コンテナ / Oracle Cloud(模擬)
 ```
 
-| 起動方法 | 役割 | 持つ秘密 |
-| --- | --- | --- |
-| `sandnix-mcp-server` | broker。ツールを実装し、allowlist、トークン検査、監査ログを担当する | Oracle Cloudの短命トークン |
-| `sandnix-mcp-server gateway` | HTTPSゲートウェイ。TLSとBearerトークンを検査し、ツールの呼び出しをそのままbrokerへ渡す | TLSの鍵、接続用トークン |
+1つのバイナリを、2つの役割に分けて起動します。
 
-## 現在の実装
+- `sandnix-mcp-server gateway`: HTTPSで待ち受け、接続トークンを確認します
+- `sandnix-mcp-server`(broker): 許可リストを確認してツールを実行し、ログに残します
 
-- Go 1.25.0、公式MCP Go SDK v1.9.1
-- Streamable HTTPのゲートウェイ（パスは`/mcp`、ステートレス）。TLSとBearerトークンは必須で、無効にする設定はありません。
-- `workload_exec`: 隔離されたワークロードコンテナでbashスクリプトを実行し、出力（最大64KiB）と終了コードを返します。
-- デフォルト拒否のallowlist（ツール名とコンパートメント）。許可していないツールは一覧にも表示しません。
-- ツールの種別の通知。`ping`と`oci_list_instances`は読み取り専用、`oci_stop_instance`と`workload_exec`は破壊的操作です。
-- stderrへのJSON監査ログ（トークンは記録しません。引数は`oci_stop_instance`だけ記録し、`workload_exec`はコマンドのSHA-256と終了コードを記録します）
-- Oracle Cloudのモックアダプタ（`oci_list_instances`、`oci_stop_instance`）。実際のOracle Cloudには接続しません。
+AIが動くコンテナからは、どちらにも接続できません。
 
 ## 設定
 
 broker:
 
-| 環境変数 | 内容 | 未設定時 |
+| 環境変数 | 内容 | 未設定のとき |
 | --- | --- | --- |
-| `SANDNIX_POLICY_FILE` | 許可ポリシーのJSONファイル | `ping`を含む全ツールを拒否 |
-| `SANDNIX_TOKEN_FILE` | 短命トークンのJSONファイル | Oracle Cloud系ツールを拒否 |
-| `SANDNIX_WORKLOAD_SOCKET` | コマンド実行を受け付けるsupervisorのUnixソケット | `workload_exec`を拒否 |
+| `SANDNIX_POLICY_FILE` | 許可リスト(JSON) | すべて拒否 |
+| `SANDNIX_WORKLOAD_SOCKET` | コマンド実行を受け付けるUnixソケット | `workload_exec` を拒否 |
+| `SANDNIX_TOKEN_FILE` | Oracle Cloud用の短命トークン(JSON) | `oci_` で始まるツールを拒否 |
 
 ```json
-{"version": 1, "allowedTools": ["ping"], "allowedCompartments": []}
+{"version": 1, "allowedTools": ["ping", "workload_exec"], "allowedCompartments": []}
 ```
 
-```json
-{"token": "...", "scope": "nichika", "expiresAt": "2026-01-01T00:00:00Z"}
-```
-
-gateway（すべて必須。欠けていれば起動しません）:
+gateway(すべて必須):
 
 | 環境変数 | 内容 |
 | --- | --- |
-| `SANDNIX_GATEWAY_SOCKET` | 待ち受けるUnixソケットのパス |
-| `SANDNIX_GATEWAY_TOKEN_FILE` | 接続用Bearerトークンのファイル。32文字以上 |
-| `SANDNIX_TLS_CERT_FILE` | TLS証明書（PEM、中間証明書を含む） |
-| `SANDNIX_TLS_KEY_FILE` | TLSの秘密鍵（PEM） |
+| `SANDNIX_GATEWAY_SOCKET` | 待ち受けるUnixソケット |
+| `SANDNIX_GATEWAY_TOKEN_FILE` | 接続トークン(32文字以上) |
+| `SANDNIX_TLS_CERT_FILE` | TLS証明書(PEM) |
+| `SANDNIX_TLS_KEY_FILE` | TLSの秘密鍵(PEM) |
 
-## 承認
+## 注意
 
-破壊的操作の承認は、Vibe Workの関数ごとの許可で行います。サーバ内部のファイル承認は廃止しました。sandnixは`oci_stop_instance`を既定で拒否します。**`oci_stop_instance`は手動承認のままにし、Always allowにしないでください。** このサーバは、呼び出しが承認されたものかどうかを判別できません。接続用トークンを持つ呼び出し側がallowlistにあるツールを呼べば、実行します。
+**このサーバーは、人が承認した呼び出しかどうかを判別できません。** 接続トークンを持つクライアントが許可済みのツールを呼ぶと、そのまま実行します。`oci_stop_instance` を許可する場合は、クライアント側で必ず手動承認にしてください。
 
-## 接続契約
-
-詳細は [docs/sandnix-integration.md](docs/sandnix-integration.md) を参照してください。
+sandnixとの接続の詳細は [docs/sandnix-integration.md](docs/sandnix-integration.md) にあります。
 
 ## 開発
 
 ```sh
-go mod tidy
 go test ./...
 go vet ./...
 ```
